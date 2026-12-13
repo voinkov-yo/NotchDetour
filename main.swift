@@ -2,12 +2,6 @@ import Cocoa
 import ServiceManagement
 
 // All geometry below uses Quartz coordinates (origin at top left).
-func detour(_ p: CGPoint, _ cut: CGRect) -> CGPoint {
-    guard p.y >= cut.minY else { return p }
-    let distance = max(0, cut.minX - p.x, p.x - cut.maxX)
-    let factor = min(1, max(0, (42 - distance) / 32))
-    return CGPoint(x:p.x, y:max(p.y, cut.minY + (cut.height + 2) * factor))
-}
 func shift(_ window: CGRect, _ cut: CGRect, _ screen: CGRect) -> CGPoint? {
     guard window.minY >= screen.minY, window.minY < cut.maxY,
           window.maxX > cut.minX, window.minX < cut.maxX,
@@ -16,8 +10,6 @@ func shift(_ window: CGRect, _ cut: CGRect, _ screen: CGRect) -> CGPoint? {
 }
 if CommandLine.arguments.contains("--test") {
     let c = CGRect(x:646,y:0,width:179,height:32)
-    for x in 646...825 { precondition(detour(CGPoint(x:x,y:1),c).y == 34) }
-    for p in [CGPoint(x:500,y:1),CGPoint(x:720,y:100),CGPoint(x:710,y:-10)] { precondition(detour(p,c) == p) }
     let s = CGRect(x:0,y:0,width:1470,height:956)
     precondition(shift(CGRect(x:600,y:5,width:300,height:400),c,s)?.y == 32)
     precondition(shift(s,c,s) == nil)
@@ -70,7 +62,45 @@ func place(_ v:NSView,_ y:Int) {
     settingsWindow.contentView!.addSubview(v)
 }
 class Controller:NSObject,NSApplicationDelegate {
-    let cursor=NSTextField(labelWithString:"Обход курсором отключён в версии 0.1.1")
+    let cursor=NSButton(title:"Проба обхода на 15 секунд",target:nil,action:nil)
+    let stop=NSButton(title:"Остановить",target:nil,action:nil)
+    var engine=Pointer()
+    var timer:Timer?
+    var trialPassed=false
+    @objc func halt(){
+        timer?.invalidate()
+        timer=nil
+        engine=Pointer()
+        stop.isEnabled=false
+        cursor.isEnabled=true
+        cursor.title=trialPassed ? "Включить обход до выхода" : "Проба обхода на 15 секунд"
+    }
+    @objc func begin(){
+        guard timer == nil, AXIsProcessTrusted(), !regions.isEmpty else {NSSound.beep();return}
+        engine.start(ProcessInfo.processInfo.systemUptime,trial:!trialPassed)
+        cursor.isEnabled=false
+        stop.isEnabled=true
+        let tick=Timer(timeInterval:1.0/120,repeats:true){[weak self] _ in self?.move()}
+        timer=tick
+        RunLoop.main.add(tick,forMode:.common)
+    }
+    func move(){
+        let now=ProcessInfo.processInfo.systemUptime
+        guard !NSEvent.modifierFlags.contains(.option), !regions.isEmpty,
+              let event=CGEvent(source:nil) else {halt();return}
+        if now >= engine.deadline {trialPassed=true;halt();return}
+        let p=event.location
+        guard let (_,cut)=regions.first(where:{$0.0.contains(p)}) else {
+            // Forget the previous offset on other displays.
+            if let cut=regions.first?.1 {_=engine.sample(p,at:now,cut:cut,dragging:true)}
+            return
+        }
+        let target=engine.sample(p,at:now,cut:cut,dragging:NSEvent.pressedMouseButtons != 0)
+        if engine.deadline < now {halt();return}
+        guard let target else {return}
+        guard CGEvent(source:nil)?.location == p, NSEvent.pressedMouseButtons == 0 else {return}
+        if CGWarpMouseCursorPosition(target) != .success {halt()}
+    }
     let windows=NSButton(checkboxWithTitle:"Сдвигать активное окно ниже чёлки",target:nil,action:nil)
     let login=NSButton(checkboxWithTitle:"Запускать при входе",target:nil,action:nil)
     var extras:[AXUIElement]=[]
@@ -106,18 +136,26 @@ class Controller:NSObject,NSApplicationDelegate {
     }
     func update(){
         let trusted=AXIsProcessTrusted()
-        status.stringValue = trusted ? "Окна и значки" : "Доступ к окнам и значкам выключен"
+        if !trusted && timer != nil {halt()}
+        status.stringValue = !trusted ? "Нужен универсальный доступ" : regions.isEmpty ? "Экран с чёлкой не найден" : timer == nil ? "Обход выключен" : "Обход включён · удерживай ⌥ для остановки"
         if trusted && windows.state == .on && !regions.isEmpty {protectWindow()}
         UserDefaults.standard.set(windows.state == .on,forKey:"windows")
     }
     func applicationDidFinishLaunching(_ n:Notification){
         refresh()
-        NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){_ in refresh()}
+        NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){_ in self.halt(); refresh()}
         windows.state=UserDefaults.standard.bool(forKey:"windows") ? .on : .off
         login.state=SMAppService.mainApp.status == .enabled ? .on : .off
         login.target=self;login.action=#selector(startup)
         status.font = .boldSystemFont(ofSize:16)
-        place(status,240);place(cursor,202);place(windows,170);place(login,138)
+        cursor.target=self;cursor.action=#selector(begin)
+        stop.target=self;stop.action=#selector(halt)
+        halt()
+        place(cursor,202)
+        cursor.frame.size.width=260
+        place(stop,202)
+        stop.frame=NSRect(x:289,y:202,width:148,height:28)
+        place(status,240);place(windows,170);place(login,138)
         place(NSButton(title:"Показать значки трея   ⌃⌥⌘ M",target:self,action:#selector(showExtras)),95)
         place(NSButton(title:"Открыть универсальный доступ",target:self,action:#selector(permission)),60)
         info.stringValue="Закрыть окно — оставить в фоне. Выход — ⌘Q."

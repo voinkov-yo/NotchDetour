@@ -1,17 +1,25 @@
-# NotchDetour
+# NotchDetour 0.2.0 — experimental
 
-**Safety update 0.1.1:** Version 0.1 could interfere with pointer movement after Accessibility approval. Quit it with Command-Q and revoke its Accessibility permission. This build removes the mouse event tap and cursor warping. Only optional window adjustment and the menu extra picker remain.
+**Do not run 0.1.** A user reported loss of pointer control after granting Accessibility. Quit that version and revoke its permission. 0.1.1 removed the feature. This prototype restores detouring without intercepting mouse events. Hardware behavior remains unverified.
 
-## Try it locally
+## Как это работает
 
-On macOS 13+ with current Xcode Command Line Tools, run `sh build.sh`. The script builds for the current Mac, signs locally and runs geometry checks. Copy `build/NotchDetour.app` to Applications, open it and allow Accessibility in Privacy & Security. Restart if needed. Rebuilding may require renewing permission.
+Обход выключен при каждом запуске, в том числе после выдачи доступа. Первая проба длится 15 секунд. После её окончания обход можно включить до выхода. Удерживайте Option (⌥) для остановки. Если окно приложения активно, ⌘Q завершает работу. При изменении конфигурации дисплеев обход выключается.
 
-- Optional window protection moves the focused standard window down after dragging if its top overlaps the notch and it fits below. Full-screen and oversized windows are skipped.
-- Use the tray button or Control–Option–Command–M from another app to list accessible menu extras. Some apps hide these controls or reject presses. This does not rearrange icons or guarantee visibility.
-- Login startup is optional. Close the window to keep running, click the Dock icon to reopen, or press Command–Q to quit. Disable login startup before uninstalling.
+Приложение опрашивает положение указателя и при необходимости сдвигает его вниз у выреза. При перетаскивании обход не работает. Защита окон включается отдельно. Меню по ⌃⌥⌘M показывает только доступные через macOS значки.
 
-The app checks key-down events for the shortcut. It reads accessible window geometry and menu item descriptions. No event logging or network requests. Physical cursor behavior and compatibility with individual apps need manual testing.
+## Build and verify
 
-## По-русски
+macOS 13+ and recent Swift command line tools. Run `sh build.sh` to compile the simulator and locally signed app in build/. The build runs tests only. No installation or Accessibility grant is needed for tests.
 
-Запустите `sh build.sh`, перенесите приложение из build в «Программы» и разрешите ему универсальный доступ. В версии 0.1.1 управление курсором отключено из-за риска блокировки указателя в 0.1. Сдвиг окон и запуск при входе включаются отдельно. Список значков доступен по кнопке или сочетанию ⌃⌥⌘M из другого приложения. Утилита не меняет разрешение и не переставляет значки.
+Run the simulation under an additional macOS sandbox:
+
+```sh
+sandbox-exec -p '(version 1)(allow default)(deny network*)(deny file-write*)(deny mach-lookup)' build/sim
+```
+
+Simulation.swift drives the same Pointer.swift controller with synthetic positions, including feedback from corrections. It checks both directions, offset displays, stationary samples, downward escape, drag, cancellation, timeout, display removal and a rate cutoff. It does not test WindowServer timing or real hardware.
+
+## Limits
+
+The app samples at up to 120 Hz, so brief entry into the cutout is possible. It never suppresses mouse input. It can reposition the cursor with CGWarpMouseCursorPosition. The first run is limited to 15 seconds per session before continuous mode becomes available. Hold Option to stop. Optional focused-window adjustment skips oversized and full-screen windows. The tray picker checks a global keyboard shortcut and uses Accessibility to list and press supported menu extras. No network requests or input logs.
