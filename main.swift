@@ -31,12 +31,7 @@ func readAX(_ e:AXUIElement,_ key:String) -> CFTypeRef? {
     return value
 }
 var regions:[(CGRect,CGRect)] = []
-var previous:CGPoint?
-var originalY:CGFloat?
-var tap:CFMachPort?
 func refresh() {
-    previous=nil
-    originalY=nil
     regions=NSScreen.screens.compactMap { s in
         guard let l=s.auxiliaryTopLeftArea, let r=s.auxiliaryTopRightArea,
               s.safeAreaInsets.top>0, r.minX>l.maxX,
@@ -44,25 +39,6 @@ func refresh() {
         let b=CGDisplayBounds(id.uint32Value)
         return (b,CGRect(x:b.minX+l.maxX-s.frame.minX,y:b.minY,width:r.minX-l.maxX,height:s.safeAreaInsets.top))
     }
-}
-func handle(_ proxy:CGEventTapProxy,_ type:CGEventType,_ event:CGEvent,_ context:UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        if let tap {CGEvent.tapEnable(tap:tap,enable:true)}
-        previous=nil; originalY=nil
-    } else {
-        let p=event.location
-        if let (screen,cut)=regions.first(where:{$0.0.contains(p)}), p.y<cut.maxY+70 {
-            var raw=p
-            if let last=previous, let y=originalY, abs(last.x-p.x)<100, abs(last.y-p.y)<65 {
-                raw.y=max(screen.minY,y+p.y-last.y)
-            }
-            let target=detour(raw,cut)
-            originalY=target == raw ? nil : raw.y
-            previous=target
-            if p != target {event.location=target; CGWarpMouseCursorPosition(target)}
-        } else {originalY=nil; previous=nil}
-    }
-    return Unmanaged.passUnretained(event)
 }
 func protectWindow() {
     guard NSEvent.pressedMouseButtons == 0, let app=NSWorkspace.shared.frontmostApplication,
@@ -94,7 +70,7 @@ func place(_ v:NSView,_ y:Int) {
     settingsWindow.contentView!.addSubview(v)
 }
 class Controller:NSObject,NSApplicationDelegate {
-    let cursor=NSButton(checkboxWithTitle:"Обходить чёлку курсором",target:nil,action:nil)
+    let cursor=NSTextField(labelWithString:"Обход курсором отключён в версии 0.1.1")
     let windows=NSButton(checkboxWithTitle:"Сдвигать активное окно ниже чёлки",target:nil,action:nil)
     let login=NSButton(checkboxWithTitle:"Запускать при входе",target:nil,action:nil)
     var extras:[AXUIElement]=[]
@@ -130,25 +106,13 @@ class Controller:NSObject,NSApplicationDelegate {
     }
     func update(){
         let trusted=AXIsProcessTrusted()
-        if trusted && tap == nil && cursor.state == .on {
-            let mask=[CGEventType.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged].reduce(UInt64(0)){$0 | (1 << $1.rawValue)}
-            if let port=CGEvent.tapCreate(tap:.cgSessionEventTap,place:.headInsertEventTap,options:.defaultTap,eventsOfInterest:mask,callback:handle,userInfo:nil) {
-                tap=port
-                CFRunLoopAddSource(CFRunLoopGetMain(),CFMachPortCreateRunLoopSource(nil,port,0),.commonModes)
-            }
-        }
-        if let port=tap, !trusted || cursor.state == .off {
-            CFMachPortInvalidate(port);tap=nil;previous=nil;originalY=nil
-        }
-        status.stringValue = !trusted ? "Нужен доступ в «Универсальном доступе»" : regions.isEmpty ? "Экран с чёлкой не найден" : tap != nil ? "Обход курсором включён" : cursor.state == .off ? "Обход выключен" : "Перезапустите после выдачи доступа"
+        status.stringValue = trusted ? "Окна и значки" : "Доступ к окнам и значкам выключен"
         if trusted && windows.state == .on && !regions.isEmpty {protectWindow()}
-        UserDefaults.standard.set(cursor.state == .off,forKey:"cursorOff")
         UserDefaults.standard.set(windows.state == .on,forKey:"windows")
     }
     func applicationDidFinishLaunching(_ n:Notification){
         refresh()
         NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){_ in refresh()}
-        cursor.state=UserDefaults.standard.bool(forKey:"cursorOff") ? .off : .on
         windows.state=UserDefaults.standard.bool(forKey:"windows") ? .on : .off
         login.state=SMAppService.mainApp.status == .enabled ? .on : .off
         login.target=self;login.action=#selector(startup)
